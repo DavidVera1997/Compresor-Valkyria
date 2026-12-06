@@ -288,6 +288,21 @@ def page_bounds(total: int, page: int) -> tuple[int, int]:
     return page, page * SELECTION_PAGE_SIZE
 
 
+def selection_summary(
+    info: MediaInfo,
+    audio_index: Optional[int],
+    subtitle_index: Optional[int],
+) -> str:
+    """Resumen de las pistas elegidas, con el que cierra el panel."""
+    audio = next((t for t in info.audio if t.index == audio_index), None)
+    subtitle = next((t for t in info.subtitles if t.index == subtitle_index), None)
+    return (
+        "✅ <b>Pistas seleccionadas</b>\n\n"
+        f"🎧 Audio: {html.escape(audio.label) if audio else 'Sin audio'}\n"
+        f"💬 Subtítulos: {html.escape(subtitle.label) if subtitle else 'Desactivados'}"
+    )
+
+
 class StatusEditor:
     """Edita el mensaje de estado con límite de frecuencia para no saturar Telegram."""
 
@@ -297,11 +312,13 @@ class StatusEditor:
         chat_id: int,
         message_id: int,
         interval: float = STATUS_INTERVAL,
+        header: str = "",
     ):
         self.bot = bot
         self.chat_id = chat_id
         self.message_id = message_id
         self.interval = interval
+        self.header = header
         self._last = 0.0
         self._closed = False
 
@@ -316,6 +333,8 @@ class StatusEditor:
         if not force and now - self._last < self.interval:
             return
         self._last = now
+        if self.header:
+            text = f"{self.header}\n\n{text}"
         try:
             await self.bot.edit_message_text(
                 chat_id=self.chat_id, message_id=self.message_id, text=text
@@ -491,10 +510,10 @@ class CompressorBot:
         limit_mb = max_input_mb or settings.max_input_mb
         name = (first_name or "").strip()
         greeting = (
-            f"¡Hola {html.escape(name)}! "
+            f"👋 ¡Hola {html.escape(name)}! "
             "¡Bienvenido a <b>Compresor Valkyria</b>!"
             if name
-            else "¡Bienvenido a <b>Compresor Valkyria</b>!"
+            else "👋 ¡Bienvenido a <b>Compresor Valkyria</b>!"
         )
         owner_note = ""
         if not settings.owners:
@@ -984,17 +1003,8 @@ class CompressorBot:
             text = "❌ Compresión cancelada."
             markup = None
         elif final:
-            audio = next(
-                (t for t in state.info.audio if t.index == state.audio_index), None
-            )
-            subtitle = next(
-                (t for t in state.info.subtitles if t.index == state.subtitle_index),
-                None,
-            )
-            text = (
-                "✅ <b>Pistas seleccionadas</b>\n\n"
-                f"🎧 Audio: {html.escape(audio.label) if audio else 'Sin audio'}\n"
-                f"💬 Subtítulos: {html.escape(subtitle.label) if subtitle else 'Desactivados'}"
+            text = selection_summary(
+                state.info, state.audio_index, state.subtitle_index
             )
             markup = None
         else:
@@ -1433,6 +1443,51 @@ class CompressorBot:
         await editor.set(self._download_text(100, size, size), force=True)
         return fallback
 
+    async def _delete_message(self, chat_id: int, message_id: int) -> None:
+        if not message_id:
+            return
+        try:
+            await self.bot.delete_message(chat_id=chat_id, message_id=message_id)
+        except Exception:
+            self.log.debug(
+                "No se pudo borrar el mensaje %s", message_id, exc_info=True
+            )
+
+    async def _begin_compression(
+        self, job: Job, info: MediaInfo, editor: StatusEditor
+    ) -> StatusEditor:
+        """Abre el mensaje de compresión con las pistas elegidas.
+
+        El estado anterior («En cola», «Analizando»…) y el panel de selección
+        se borran: todo el progreso va en este mensaje nuevo, que al final se
+        convierte en el vídeo.
+        """
+        summary = selection_summary(info, job.audio_index, job.subtitle_index)
+        editor.close()
+        previous_status = job.status_id
+        try:
+            message = await self.bot.send_message(
+                chat_id=job.chat_id,
+                text=f"{summary}\n\n🗜️ Comprimiendo…",
+                reply_markup=cancel_markup(job.id),
+                reply_to_message_id=job.message_id,
+            )
+        except Exception:
+            self.log.warning(
+                "No se pudo abrir el mensaje de compresión", exc_info=True
+            )
+            return StatusEditor(
+                self.bot, job.chat_id, previous_status, header=summary
+            )
+        job.status_id = message.message_id
+        if job.selection_message_id:
+            await self._delete_message(job.chat_id, job.selection_message_id)
+            job.selection_message_id = 0
+        await self._delete_message(job.chat_id, previous_status)
+        return StatusEditor(
+            self.bot, job.chat_id, job.status_id, header=summary
+        )
+
     async def process(self, job: Job) -> None:
         editor = StatusEditor(self.bot, job.chat_id, job.status_id)
         workdir = self.settings.jobs_dir / f"job_{job.id}"
@@ -1484,7 +1539,7 @@ class CompressorBot:
             if job.cancelled:
                 raise JobCancelled()
 
-            await editor.set("🗜️ Comprimiendo…", force=True)
+            editor = await self._begin_compression(job, info, editor)
 
             compress_meter = RateMeter()
 
@@ -1572,16 +1627,8 @@ class CompressorBot:
             )
         finally:
             editor.close()
-            # El panel «Pistas seleccionadas» solo sirve durante el trabajo.
             if job.selection_message_id:
-                try:
-                    await self.bot.delete_message(
-                        chat_id=job.chat_id, message_id=job.selection_message_id
-                    )
-                except Exception:
-                    self.log.debug(
-                        "No se pudo borrar el mensaje de selección", exc_info=True
-                    )
+                await self._delete_message(job.chat_id, job.selection_message_id)
             shutil.rmtree(workdir, ignore_errors=True)
 
     async def _upload(

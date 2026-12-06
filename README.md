@@ -118,11 +118,13 @@ recodifica cuando el códec no es AAC.
 
 Mientras trabaja, el mensaje de estado lleva un botón `✖️ Cancelar` (doble
 confirmación) que corta la descarga, la compresión o la subida en curso. Al
-terminar, **ese mismo mensaje se convierte en el vídeo** (sin mensajes extra) y
-el pie lleva el **nombre del vídeo como título** (en negrita, fuera de la
-cita) y debajo una **cita** con el resumen: `🎬 Antes`, `📦 Después` (con el
-porcentaje), `🎧 Audio`, `💬 Subtítulos` y `⏱ Compresión en`. El mensaje
-`✅ Pistas seleccionadas` se borra al entregar el vídeo.
+pulsar `✅ Comprimir` se **abre un mensaje nuevo** encabezado por
+`✅ Pistas seleccionadas` con el `🎧 Audio` y el `💬 Subtítulos` elegidos, y
+ahí va todo el progreso; el mensaje de estado anterior y el panel se borran.
+Al terminar, **ese mensaje nuevo se convierte en el vídeo** (sin mensajes
+extra) y el pie lleva el **nombre del vídeo como título** (en negrita, fuera
+de la cita) y debajo una **cita** con el resumen: `🎬 Antes`, `📦 Después` (con
+el porcentaje), `🎧 Audio`, `💬 Subtítulos` y `⏱ Compresión en`.
 
 ## Compra de planes
 
